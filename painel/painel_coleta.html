@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel da coleta GDELT</title>
+<meta name="claude:search" content="Painel de acompanhamento de uma coleta de dados em sessões paralelas. Mostra dias gravados, ritmo, previsão de término e status de cada sessão, lidos dos logs no Google Drive e atualizados a cada minuto.">
+<style>
+/* resumo no topo; uma faixa por sessão */
+:root{--fundo:#f4f6f7;--cartao:#fff;--texto:#16242b;--suave:#5b6d76;--linha:#d8e0e3;--marca:#0f6e78;--ok:#207a45;--alerta:#9a5b00;--erro:#a8322d}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--fundo:#10181c;--cartao:#182329;--texto:#e6eef1;--suave:#9bb0b9;--linha:#2b3b43;--marca:#54bfc9;--ok:#6fcf8f;--alerta:#e8b25c;--erro:#f08a83}}
+:root[data-theme="dark"]{color-scheme:dark;--fundo:#10181c;--cartao:#182329;--texto:#e6eef1;--suave:#9bb0b9;--linha:#2b3b43;--marca:#54bfc9;--ok:#6fcf8f;--alerta:#e8b25c;--erro:#f08a83}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--texto);font:15px/1.5 system-ui,"Segoe UI",sans-serif;padding:24px 16px}
+main{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+h1{font-size:22px;margin:0}
+h2{font-size:16px;margin:0}
+.suave{color:var(--suave);font-size:13px}
+.cartao{background:var(--cartao);border:1px solid var(--linha);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.topo{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+.grande{font-size:32px;font-weight:650;font-variant-numeric:tabular-nums}
+.barra{height:10px;background:var(--linha);border-radius:5px;overflow:hidden}
+.barra i{display:block;height:100%;background:var(--marca)}
+.selo{font-size:13px;font-weight:600;border:1px solid currentColor;border-radius:99px;padding:1px 10px}
+.ok{color:var(--ok)}.alerta{color:var(--alerta)}.erro{color:var(--erro)}.neutro{color:var(--suave)}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:0}
+dt{font-size:12px;color:var(--suave)}dd{margin:0;font-variant-numeric:tabular-nums}
+button{font:inherit;color:var(--texto);background:var(--cartao);border:1px solid var(--linha);border-radius:6px;padding:6px 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,#area:focus-visible{outline:2px solid var(--marca);outline-offset:2px}
+select{font:inherit;color:var(--texto);background:var(--cartao);border:1px solid var(--linha);border-radius:6px;padding:4px 8px}
+#area{position:relative;min-height:220px;touch-action:pan-y}
+#area svg{display:block;width:100%;overflow:visible}
+#area text{fill:var(--suave);font-size:11px;font-variant-numeric:tabular-nums}
+#area .grade{stroke:var(--linha);stroke-width:1}
+#area .dados{fill:var(--marca)}
+#area .mira{stroke:var(--texto);stroke-width:1}
+#dica{position:absolute;top:0;pointer-events:none;background:var(--cartao);border:1px solid var(--linha);border-radius:6px;padding:4px 8px;font-size:13px;white-space:nowrap}
+details{font-size:13px}
+.rolagem{overflow:auto;max-height:260px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:3px 8px;border-bottom:1px solid var(--linha)}
+th:first-child,td:first-child{text-align:left}
+</style>
+</head>
+<body>
+<main>
+  <div class="topo"><h1>Coleta GDELT Brasil</h1><button id="atualizar" type="button">Atualizar agora</button></div>
+  <div id="aviso" class="suave" role="status">Lendo os logs no Google Drive…</div>
+  <section class="cartao">
+    <div class="topo"><span class="grande" id="total">–</span><span class="suave" id="previsao"></span></div>
+    <div class="barra"><i id="barra" style="width:0"></i></div>
+    <div class="suave">Dias gravados segundo os logs, de 01/01/2020 a 30/11/2026. O Drive pode atrasar alguns minutos.</div>
+  </section>
+  <section class="cartao">
+    <div class="topo"><h2>Matérias extraídas por dia</h2>
+      <label class="suave">Período <select id="periodo"><option value="">2020 a 2026</option><option>2020</option><option>2021</option><option>2022</option><option>2023</option><option>2024</option><option>2025</option><option>2026</option></select></label></div>
+    <div id="resumoGrafico" class="suave"></div>
+    <div id="area" tabindex="0" aria-label="Gráfico de matérias por dia. Use as setas para percorrer os dias."></div>
+    <div class="suave">Espaço em branco é dia ainda não coletado. Passe o mouse ou toque para ver o valor de um dia.</div>
+    <details><summary>Ver tabela por mês</summary><div class="rolagem"><table><thead><tr><th>Mês</th><th>Dias</th><th>Média por dia</th><th>Total</th></tr></thead><tbody id="tabela"></tbody></table></div></details>
+  </section>
+  <div id="sessoes" style="display:flex;flex-direction:column;gap:16px"></div>
+</main>
+<script>
+const PASTA='ID_DA_PASTA_NO_DRIVE', SERVIDOR='Google Drive';
+const SESSOES=[{r:'A',ini:'20220527',fim:'20231130'},{r:'B',ini:'20231201',fim:'20250531'},{r:'C',ini:'20250601',fim:'20261130'}];
+const TOTAL=2526, cache={};
+const $=id=>document.getElementById(id);
+const br=d=>d.slice(6,8)+'/'+d.slice(4,6)+'/'+d.slice(0,4);
+function contaDias(a,b){const t=s=>Date.UTC(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8));return Math.round((t(b)-t(a))/864e5)+1}
+function abre(p){
+  if(typeof p==='string'){try{return JSON.parse(p)}catch(e){return p}}
+  if(p&&Array.isArray(p.content)){const t=p.content.find(c=>c.type==='text');return t?abre(t.text):p}
+  return p;
+}
+function analisa(texto){
+  const o={dias:new Set(),materias:{},corrida:[],ultima:null,inicio:null,aviso:''};
+  for(let l of texto.replace(/\\([_~*.\-|])/g,'$1').split('\n')){
+    l=l.trim();
+    const m=l.match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (.*)$/); if(!m)continue;
+    const hora=Date.parse(m[1]+'T'+m[2]+'Z'), resto=m[3];
+    o.ultima=hora;
+    const d=resto.match(/^(\d{8}): \d+\/\d+ arquivos, (\d+) mat/);
+    if(d){o.dias.add(d[1]);o.materias[d[1]]=+d[2];o.corrida.push(hora);continue}
+    if(resto.startsWith('Periodo ')){o.corrida=[];o.inicio=hora;o.aviso='';continue}
+    o.aviso=resto;
+  }
+  return o;
+}
+function ritmo(o){
+  if(!o)return null;
+  const c=o.corrida.slice(-21);
+  if(c.length>1)return (c[c.length-1]-c[0])/1000/(c.length-1);
+  if(c.length===1&&o.inicio)return (c[0]-o.inicio)/1000;
+  return null;
+}
+function tempo(s){if(s<90)return Math.round(s)+' s';if(s<5400)return Math.round(s/60)+' min';return (s/3600).toFixed(1).replace('.',',')+' h'}
+function item(dl,rotulo,valor){const d=document.createElement('div'),a=document.createElement('dt'),b=document.createElement('dd');a.textContent=rotulo;b.textContent=valor;d.append(a,b);dl.append(d)}
+function desenha(logs){
+  const todos=new Set();
+  Object.values(logs).forEach(o=>o.dias.forEach(d=>todos.add(d)));
+  const lista=[...todos];
+  atualizaGrafico(logs);
+  $('total').textContent=lista.length+' de '+TOTAL;
+  $('barra').style.width=(100*lista.length/TOTAL)+'%';
+  const caixa=$('sessoes');caixa.textContent='';
+  let maior=0,semPrev=false;
+  for(const s of SESSOES){
+    const o=logs[s.r], n=contaDias(s.ini,s.fim), feitos=lista.filter(d=>d>=s.ini&&d<=s.fim).sort();
+    const falta=n-feitos.length, idade=o&&o.ultima?(Date.now()-o.ultima)/1000:null, p=ritmo(o);
+    let status='Sem log ainda',classe='neutro';
+    if(falta===0){status='Concluída';classe='ok'}
+    else if(o){
+      if(o.aviso.startsWith('Fim da execucao')||/parada|atingido/i.test(o.aviso)){status='Encerrada com dias pendentes';classe='erro'}
+      else if(idade!==null&&idade<900){status='Rodando';classe='ok'}
+      else {status='Sem atividade há '+tempo(idade||0);classe='alerta'}
+    }
+    if(falta&&p&&classe==='ok')maior=Math.max(maior,p*falta); else if(falta)semPrev=true;
+    const sec=document.createElement('section');sec.className='cartao';
+    sec.innerHTML='<div class="topo"><h2></h2><span class="selo"></span></div><div class="barra"><i></i></div><dl></dl>';
+    sec.querySelector('h2').textContent='Sessão '+s.r+' · '+br(s.ini)+' a '+br(s.fim);
+    const selo=sec.querySelector('.selo');selo.textContent=status;selo.classList.add(classe);
+    sec.querySelector('.barra i').style.width=(100*feitos.length/n)+'%';
+    const dl=sec.querySelector('dl');
+    item(dl,'Dias gravados',feitos.length+' de '+n);
+    item(dl,'Último dia',feitos.length?br(feitos[feitos.length-1]):'nenhum');
+    item(dl,'Última linha no log',idade!==null?'há '+tempo(idade):'nenhuma');
+    item(dl,'Tempo por dia',p?tempo(p):'ainda sem dado');
+    item(dl,'Falta nesta sessão',falta===0?'nada':(p?tempo(p*falta):'ainda sem dado'));
+    if(o&&o.aviso){const a=document.createElement('div');a.className='suave';a.textContent='Último aviso: '+o.aviso;sec.append(a)}
+    caixa.append(sec);
+  }
+  $('previsao').textContent=lista.length===TOTAL?'Coleta concluída':(!semPrev&&maior?'Termina em cerca de '+tempo(maior):'');
+}
+const num=v=>v.toLocaleString('pt-BR');
+let contagens={}, serie=[], cursor=null;
+function atualizaGrafico(logs){
+  contagens={};
+  // o log mais recente vence quando um dia foi refeito
+  Object.values(logs).sort((a,b)=>a.ultima-b.ultima).forEach(o=>Object.assign(contagens,o.materias));
+  grafico(); tabela();
+}
+function diasDoPeriodo(ano){
+  const ini=ano?Date.UTC(+ano,0,1):Date.UTC(2020,0,1), fim=ano&&ano!=='2026'?Date.UTC(+ano,11,31):Date.UTC(2026,10,30), v=[];
+  for(let t=ini;t<=fim;t+=864e5)v.push(new Date(t).toISOString().slice(0,10).replace(/-/g,''));
+  return v;
+}
+function grafico(){
+  const area=$('area'), W=Math.max(area.clientWidth,280), H=220, E=44, B=22;
+  serie=diasDoPeriodo($('periodo').value);
+  const com=serie.filter(d=>d in contagens), valores=com.map(d=>contagens[d]);
+  const soma=valores.reduce((a,b)=>a+b,0), max=Math.max(1,...valores);
+  $('resumoGrafico').textContent=com.length?num(soma)+' matérias em '+num(com.length)+' dias · média de '+num(Math.round(soma/com.length))+' por dia':'Nenhum dia coletado neste período ainda.';
+  const passo=[1000,2000,2500,5000,10000,20000,50000].find(p=>max/p<=4)||100000, topo=Math.ceil(max/passo)*passo;
+  const x=i=>E+i*(W-E)/serie.length, y=v=>8+(H-B-8)*(1-v/topo), larg=Math.max((W-E)/serie.length-(serie.length<200?2:0),.5);
+  let svg='<svg viewBox="0 0 '+W+' '+H+'" height="'+H+'">';
+  for(let v=0;v<=topo;v+=passo)svg+='<line class="grade" x1="'+E+'" x2="'+W+'" y1="'+y(v)+'" y2="'+y(v)+'"/><text x="'+(E-6)+'" y="'+(y(v)+4)+'" text-anchor="end">'+(v?(v/1000).toLocaleString('pt-BR')+' mil':'0')+'</text>';
+  let d='';
+  serie.forEach((dia,i)=>{const v=contagens[dia];if(v)d+='M'+x(i).toFixed(2)+' '+y(0)+'V'+y(v).toFixed(1)+'h'+larg.toFixed(2)+'V'+y(0)+'z'});
+  svg+='<path class="dados" d="'+d+'"/>';
+  const anual=$('periodo').value;
+  serie.forEach((dia,i)=>{
+    if(dia.slice(6)!=='01')return;
+    const mes=+dia.slice(4,6);
+    if(anual?(mes%2===1):(mes===1))svg+='<text x="'+x(i)+'" y="'+(H-6)+'">'+(anual?['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][mes-1]:dia.slice(0,4))+'</text>';
+  });
+  area.innerHTML=svg+'<line class="mira" y1="8" y2="'+y(0)+'" visibility="hidden"/></svg><div id="dica" hidden></div>';
+  if(cursor!==null)mostra(cursor);
+}
+function mostra(i){
+  cursor=Math.max(0,Math.min(serie.length-1,i));
+  const area=$('area'), mira=area.querySelector('.mira'), dica=$('dica'); if(!mira)return;
+  const W=area.querySelector('svg').viewBox.baseVal.width, px=44+(cursor+.5)*(W-44)/serie.length, dia=serie[cursor], v=contagens[dia];
+  mira.setAttribute('x1',px);mira.setAttribute('x2',px);mira.setAttribute('visibility','visible');
+  dica.hidden=false;
+  dica.textContent=br(dia)+': '+(v===undefined?'não coletado':v===0?'0 (sem arquivos no GDELT)':num(v)+' matérias');
+  dica.style.left=Math.max(0,Math.min(px+8,area.clientWidth-dica.offsetWidth))+'px';
+}
+function some(){cursor=null;const m=$('area').querySelector('.mira'),d=$('dica');if(m)m.setAttribute('visibility','hidden');if(d)d.hidden=true}
+function tabela(){
+  const meses={};
+  for(const [d,v] of Object.entries(contagens)){const m=meses[d.slice(0,6)]||(meses[d.slice(0,6)]={n:0,s:0});m.n++;m.s+=v}
+  const corpo=$('tabela');corpo.textContent='';
+  for(const k of Object.keys(meses).sort().reverse()){
+    const tr=document.createElement('tr');
+    for(const t of [k.slice(4)+'/'+k.slice(0,4),num(meses[k].n),num(Math.round(meses[k].s/meses[k].n)),num(meses[k].s)]){const td=document.createElement('td');td.textContent=t;tr.append(td)}
+    corpo.append(tr);
+  }
+}
+function ligaGrafico(){
+  const area=$('area');
+  const aponta=e=>{const r=area.getBoundingClientRect();mostra(Math.floor((e.clientX-r.left-44)/(r.width-44)*serie.length))};
+  area.addEventListener('pointermove',aponta);area.addEventListener('pointerdown',aponta);
+  area.addEventListener('pointerleave',some);area.addEventListener('blur',some);
+  area.addEventListener('keydown',e=>{const p={ArrowLeft:-1,ArrowRight:1}[e.key];if(p){e.preventDefault();mostra((cursor??serie.length-1)+p)}});
+  $('periodo').addEventListener('change',()=>{cursor=null;grafico()});
+  addEventListener('resize',grafico);
+  grafico();
+}
+function mensagem(t,erro){const a=$('aviso');a.textContent=t;a.className=erro?'erro':'suave'}
+let mcp=null, ocupado=false, ultimaBusca=null;
+async function processa(payload){
+  if(ocupado)return; ocupado=true;
+  try{
+    const r=abre(payload);
+    if(!r||!Array.isArray(r.files))throw new Error('resposta inesperada do Drive');
+    const logs={};
+    for(const f of r.files){
+      const m=f.title.match(/^log(?:_([ABC]))?\.txt$/); if(!m)continue;
+      if(!cache[f.id]||cache[f.id].versao!==f.modifiedTime){
+        const x=await mcp.callTool(SERVIDOR,'read_file_content',{fileId:f.id});
+        const c=abre(x.payload);
+        const texto=typeof c==='string'?c:c.fileContent;
+        if(typeof texto!=='string')throw new Error('não consegui ler '+f.title);
+        cache[f.id]={versao:f.modifiedTime,dados:analisa(texto)};
+      }
+      logs[m[1]||'antigo']=cache[f.id].dados;
+    }
+    desenha(logs);
+    mensagem('Lido às '+new Date().toLocaleTimeString('pt-BR')+'. Atualiza sozinho a cada minuto.');
+  }catch(e){mensagem('Falha ao ler o Drive: '+(e.message||e.code||e)+'. Tente "Atualizar agora".',true)}
+  finally{ocupado=false}
+}
+const BUSCA={query:"parentId = '"+PASTA+"'",excludeContentSnippets:true,pageSize:50};
+(async()=>{
+  ligaGrafico();
+  mcp=window.claude&&claude.use?await claude.use('mcp'):null;
+  if(!mcp){mensagem('Esta página só lê o Drive quando aberta no claude.ai, com o conector Google Drive permitido.',true);return}
+  mcp.watchTool(SERVIDOR,'search_files',BUSCA,ev=>{
+    if(ev.type==='data'){ultimaBusca=ev.result.payload;processa(ultimaBusca)}
+    else if(ev.type==='error')mensagem('Falha ao consultar o Drive: '+((ev.error&&(ev.error.message||ev.error.code))||'erro do conector'),true);
+  },{refetchInterval:60000});
+  $('atualizar').addEventListener('click',async()=>{
+    mensagem('Atualizando…');
+    try{const x=await mcp.callTool(SERVIDOR,'search_files',BUSCA);await processa(x.payload)}
+    catch(e){mensagem('Falha ao consultar o Drive: '+(e.message||e.code),true)}
+  });
+  setInterval(()=>{if(ultimaBusca)processa(ultimaBusca)},30000);
+})();
+</script>
+</body>
+</html>

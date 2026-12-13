@@ -102,7 +102,8 @@ Há um CSV montado desde 2016, com duas métricas (aprova/desaprova e ótimo/bom
 | Item | Local |
 |---|---|
 | Planejamento e este arquivo | este repositório, pasta `planejamento/` |
-| Notebooks | computador e Google Drive do autor; **não estão no repositório** |
+| Notebooks | pasta [`notebooks/`](../notebooks/) |
+| Painel de acompanhamento | [`painel/painel_coleta.html`](../painel/painel_coleta.html), com o ID da pasta do Drive removido |
 | Dados brutos | Google Drive: `gdelt_br_coleta_2020_v2/` |
 | Dados tratados (quando rodar) | Google Drive: `gdelt_br_tratado_v1/` |
 
